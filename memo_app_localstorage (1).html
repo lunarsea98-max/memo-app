@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>메모</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  html, body, #root { height: 100%; margin: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  textarea, input { font-family: inherit; }
+  .line-clamp-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useMemo, useCallback, useEffect } = React;
+
+// ---------- 아이콘 (간단한 인라인 SVG) ----------
+
+const Icon = ({ children, className = "h-4 w-4", ...props }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+       strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+    {children}
+  </svg>
+);
+const SearchIcon = (p) => <Icon {...p}><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></Icon>;
+const PlusIcon = (p) => <Icon {...p}><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></Icon>;
+const PinIcon = ({ filled, ...p }) => (
+  <Icon {...p} fill={filled ? "currentColor" : "none"}>
+    <path d="M12 2l1.5 1.5L9 9l-4 1 6 6-1 6 6-6 6 4-1-4 5.5-4.5L17 11l1.5-1.5L12 2z" />
+  </Icon>
+);
+const ClockIcon = (p) => <Icon {...p}><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" /></Icon>;
+const TrashIcon = (p) => <Icon {...p}><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></Icon>;
+const XIcon = (p) => <Icon {...p}><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></Icon>;
+const ChevronLeftIcon = (p) => <Icon {...p}><polyline points="15 18 9 12 15 6" /></Icon>;
+const AlertIcon = (p) => <Icon {...p}><circle cx="12" cy="12" r="9" /><line x1="12" y1="8" x2="12" y2="13" /><line x1="12" y1="16" x2="12" y2="16.01" /></Icon>;
+const MenuIcon = (p) => <Icon {...p}><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" /></Icon>;
+
+// ---------- 상수 ----------
+
+const CATEGORIES = [
+  { id: "all", label: "전체" },
+  { id: "Prompt", label: "Prompt" },
+  { id: "Memo", label: "Memo" },
+  { id: "Reminder", label: "Reminder" },
+];
+
+const CATEGORY_DOT = {
+  Prompt: "bg-indigo-400",
+  Memo: "bg-gray-400",
+  Reminder: "bg-amber-400",
+};
+
+const STORAGE_KEY = "memo-app-notes";
+
+const now = new Date();
+const iso = (offsetDays, hour = 9) => {
+  const d = new Date(now);
+  d.setDate(d.getDate() + offsetDays);
+  d.setHours(hour, 0, 0, 0);
+  return d.toISOString();
+};
+
+const SAMPLE_NOTES = [
+  { id: "n1", title: "신규 거래처 견적 문의", content: "OO기업에서 주물용 부자재 견적 요청 들어옴. 단가표 보내고 다음주 화요일까지 회신 받기로 함. 작년 단가 대비 원자재값 인상분 반영 필요.", category: "Memo", pinned: true, createdAt: iso(-3), updatedAt: iso(-1), reminderAt: null },
+  { id: "n2", title: "회의록 정리 프롬프트", content: "다음 텍스트를 회의록 형식으로 정리해줘. 참석자 / 안건 / 결정사항 / 액션아이템 순서로 정리하고, 말투는 간결하게.", category: "Prompt", pinned: false, createdAt: iso(-7), updatedAt: iso(-7), reminderAt: null },
+  { id: "n3", title: "농구 모임 장소 예약 확인", content: "토요일 오후 7시 풋살장 예약 확인 전화하기. 인원 8명 기준, 음료는 현지에서 구매.", category: "Reminder", pinned: false, createdAt: iso(-2), updatedAt: iso(-2), reminderAt: iso(-1, 19) },
+  { id: "n4", title: "다음에 마셔볼 와인", content: "지인 추천 칠레 까베르네 소비뇽, 이탈리아 바롤로 한 병씩. 와인샵 들렀을 때 확인.", category: "Memo", pinned: false, createdAt: iso(-10), updatedAt: iso(-5), reminderAt: null },
+  { id: "n5", title: "딸 친구 아버지들 모임", content: "다음달 둘째주 금요일 저녁 7시, 송도 OO식당. 장소 예약 여부 한 번 더 확인하기.", category: "Reminder", pinned: false, createdAt: iso(-1), updatedAt: iso(-1), reminderAt: iso(14, 19) },
+];
+
+// ---------- 유틸 ----------
+
+function loadNotes() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {
+    console.warn("저장된 메모를 불러오지 못했습니다.", e);
+  }
+  return SAMPLE_NOTES;
+}
+
+function saveNotes(notes) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+  } catch (e) {
+    console.warn("메모를 저장하지 못했습니다.", e);
+  }
+}
+
+function formatDate(isoString) {
+  if (!isoString) return "";
+  const d = new Date(isoString);
+  return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function formatDateTime(isoString) {
+  if (!isoString) return "";
+  const d = new Date(isoString);
+  const date = formatDate(isoString);
+  const h = String(d.getHours()).padStart(2, "0");
+  const m = String(d.getMinutes()).padStart(2, "0");
+  return `${date} ${h}:${m}`;
+}
+
+function isOverdue(reminderAt) {
+  if (!reminderAt) return false;
+  return new Date(reminderAt).getTime() < Date.now();
+}
+
+function makeId() {
+  return `n${Date.now()}${Math.floor(Math.random() * 1000)}`;
+}
+
+function toLocalInputValue(isoString) {
+  const d = new Date(isoString);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// ---------- 하위 컴포넌트 ----------
+
+function Sidebar({ categoryFilter, setCategoryFilter, notes, upcoming, onSelectNote, mobileOpen }) {
+  const counts = useMemo(() => {
+    const c = { all: notes.length, Prompt: 0, Memo: 0, Reminder: 0 };
+    notes.forEach((n) => { c[n.category] = (c[n.category] || 0) + 1; });
+    return c;
+  }, [notes]);
+
+  return (
+    <aside className={`${mobileOpen ? "block" : "hidden"} md:block w-full md:w-56 border-r border-gray-200 bg-white shrink-0 overflow-y-auto`}>
+      <div className="px-5 py-6 md:py-7">
+        <h1 className="text-lg font-semibold tracking-tight text-gray-900">메모</h1>
+        <p className="mt-0.5 text-xs text-gray-400">빠르게 적고, 빠르게 찾기</p>
+      </div>
+
+      <nav className="px-3">
+        <ul className="space-y-0.5">
+          {CATEGORIES.map((cat) => {
+            const active = categoryFilter === cat.id;
+            return (
+              <li key={cat.id}>
+                <button
+                  onClick={() => setCategoryFilter(cat.id)}
+                  className={`w-full flex items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors ${
+                    active ? "bg-gray-100 text-gray-900 font-medium" : "text-gray-500 hover:bg-gray-50 hover:text-gray-700"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    {cat.id !== "all" && <span className={`h-1.5 w-1.5 rounded-full ${CATEGORY_DOT[cat.id]}`} />}
+                    {cat.label}
+                  </span>
+                  <span className="text-xs text-gray-400">{counts[cat.id] ?? 0}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+
+      {upcoming.length > 0 && (
+        <div className="mt-6 px-5">
+          <p className="text-xs font-medium text-gray-400 mb-2">예정된 알림</p>
+          <ul className="space-y-1.5">
+            {upcoming.slice(0, 5).map((n) => {
+              const overdue = isOverdue(n.reminderAt);
+              return (
+                <li key={n.id}>
+                  <button onClick={() => onSelectNote(n.id)} className="w-full text-left group">
+                    <p className={`text-xs truncate ${overdue ? "text-red-500 font-medium" : "text-gray-600"} group-hover:underline`}>
+                      {n.title || "(제목 없음)"}
+                    </p>
+                    <p className={`text-[11px] ${overdue ? "text-red-400" : "text-gray-400"}`}>
+                      {formatDateTime(n.reminderAt)} {overdue && "· 지남"}
+                    </p>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function NoteCard({ note, active, onClick }) {
+  const overdueReminder = note.category === "Reminder" && isOverdue(note.reminderAt);
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full text-left rounded-xl border px-4 py-3.5 transition-colors ${
+        active ? "border-gray-300 bg-gray-50" : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50"
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${CATEGORY_DOT[note.category]}`} />
+          <h3 className="text-sm font-medium text-gray-900 truncate">{note.title || "(제목 없음)"}</h3>
+        </div>
+        {note.pinned && <PinIcon filled className="h-3.5 w-3.5 text-gray-400 shrink-0" />}
+      </div>
+      <p className="mt-1.5 text-xs text-gray-500 line-clamp-2 leading-relaxed">{note.content || "내용 없음"}</p>
+      <div className="mt-2.5 flex items-center gap-2 text-[11px] text-gray-400">
+        <span>{note.category}</span>
+        <span>·</span>
+        <span>{formatDate(note.updatedAt)}</span>
+        {note.category === "Reminder" && note.reminderAt && (
+          <>
+            <span>·</span>
+            <span className={overdueReminder ? "text-red-500 font-medium" : ""}>{formatDateTime(note.reminderAt)}</span>
+          </>
+        )}
+      </div>
+    </button>
+  );
+}
+
+function NoteList({ notes, selectedId, onSelectNote }) {
+  if (notes.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full text-center px-6 py-16">
+        <p className="text-sm text-gray-400">메모가 없습니다</p>
+        <p className="text-xs text-gray-300 mt-1">새 메모를 작성해보세요</p>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2 p-4">
+      {notes.map((note) => (
+        <NoteCard key={note.id} note={note} active={note.id === selectedId} onClick={() => onSelectNote(note.id)} />
+      ))}
+    </div>
+  );
+}
+
+function NoteDetail({ note, onChange, onDelete, onClose, onTogglePin }) {
+  if (!note) {
+    return (
+      <div className="hidden md:flex flex-col items-center justify-center h-full text-center px-6">
+        <p className="text-sm text-gray-400">메모를 선택하세요</p>
+        <p className="text-xs text-gray-300 mt-1">왼쪽 목록에서 메모를 클릭하면 여기에 표시됩니다</p>
+      </div>
+    );
+  }
+
+  const overdue = note.category === "Reminder" && isOverdue(note.reminderAt);
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
+        <button onClick={onClose} className="md:hidden flex items-center gap-1 text-sm text-gray-500">
+          <ChevronLeftIcon className="h-4 w-4" /> 목록
+        </button>
+        <div className="hidden md:block text-xs text-gray-400">
+          생성 {formatDate(note.createdAt)} · 수정 {formatDate(note.updatedAt)}
+        </div>
+        <div className="flex items-center gap-1">
+          <button onClick={() => onTogglePin(note.id)} title={note.pinned ? "고정 해제" : "고정"} className={`p-2 rounded-lg hover:bg-gray-100 ${note.pinned ? "text-gray-900" : "text-gray-400"}`}>
+            <PinIcon filled={note.pinned} className="h-4 w-4" />
+          </button>
+          <button onClick={() => onDelete(note.id)} title="삭제" className="p-2 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500">
+            <TrashIcon className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <div className="md:hidden px-5 pt-3 text-xs text-gray-400">
+        생성 {formatDate(note.createdAt)} · 수정 {formatDate(note.updatedAt)}
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div className="flex gap-2">
+          {CATEGORIES.filter((c) => c.id !== "all").map((cat) => {
+            const active = note.category === cat.id;
+            return (
+              <button
+                key={cat.id}
+                onClick={() => onChange(note.id, { category: cat.id })}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs border transition-colors ${
+                  active ? "border-gray-300 bg-gray-100 text-gray-900 font-medium" : "border-gray-200 text-gray-400 hover:text-gray-600"
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${CATEGORY_DOT[cat.id]}`} />
+                {cat.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <input
+          value={note.title}
+          onChange={(e) => onChange(note.id, { title: e.target.value })}
+          placeholder="제목"
+          className="w-full text-lg font-semibold text-gray-900 placeholder-gray-300 outline-none border-none"
+        />
+
+        <textarea
+          value={note.content}
+          onChange={(e) => onChange(note.id, { content: e.target.value })}
+          placeholder="내용을 입력하세요"
+          rows={10}
+          className="w-full text-sm text-gray-700 placeholder-gray-300 outline-none border-none resize-none leading-relaxed"
+        />
+
+        {note.category === "Reminder" && (
+          <div className="rounded-xl border border-gray-200 p-3.5">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 mb-2">
+              <ClockIcon className="h-3.5 w-3.5" /> 알림 날짜 / 시간
+            </label>
+            <input
+              type="datetime-local"
+              value={note.reminderAt ? toLocalInputValue(note.reminderAt) : ""}
+              onChange={(e) => onChange(note.id, { reminderAt: e.target.value ? new Date(e.target.value).toISOString() : null })}
+              className="w-full text-sm text-gray-700 outline-none bg-gray-50 rounded-lg px-3 py-2 border border-gray-200"
+            />
+            {overdue && (
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-red-500 font-medium">
+                <AlertIcon className="h-3.5 w-3.5" /> 알림 시간이 지났습니다
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------- 메인 앱 ----------
+
+function MemoApp() {
+  const [notes, setNotes] = useState(loadNotes);
+  const [selectedId, setSelectedId] = useState(null);
+  const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // notes가 바뀔 때마다 localStorage에 자동 저장 -> 새로고침해도 유지됨
+  useEffect(() => {
+    saveNotes(notes);
+  }, [notes]);
+
+  const filteredNotes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return notes
+      .filter((n) => categoryFilter === "all" || n.category === categoryFilter)
+      .filter((n) => !q || n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q))
+      .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return new Date(b.updatedAt) - new Date(a.updatedAt);
+      });
+  }, [notes, search, categoryFilter]);
+
+  const upcomingReminders = useMemo(() => {
+    return notes
+      .filter((n) => n.category === "Reminder" && n.reminderAt)
+      .sort((a, b) => new Date(a.reminderAt) - new Date(b.reminderAt));
+  }, [notes]);
+
+  const selectedNote = notes.find((n) => n.id === selectedId) || null;
+
+  const handleSelectNote = useCallback((id) => {
+    setSelectedId(id);
+    setMobileDetailOpen(true);
+    setMobileSidebarOpen(false);
+  }, []);
+
+  const handleNewNote = useCallback(() => {
+    const newNote = {
+      id: makeId(),
+      title: "",
+      content: "",
+      category: "Memo",
+      pinned: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      reminderAt: null,
+    };
+    setNotes((prev) => [newNote, ...prev]);
+    setSelectedId(newNote.id);
+    setMobileDetailOpen(true);
+  }, []);
+
+  const handleChangeNote = useCallback((id, patch) => {
+    setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...patch, updatedAt: new Date().toISOString() } : n)));
+  }, []);
+
+  const handleTogglePin = useCallback((id) => {
+    setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, pinned: !n.pinned } : n)));
+  }, []);
+
+  const handleDeleteNote = useCallback((id) => {
+    setNotes((prev) => prev.filter((n) => n.id !== id));
+    setSelectedId((curr) => (curr === id ? null : curr));
+    setMobileDetailOpen((curr) => (selectedId === id ? false : curr));
+  }, [selectedId]);
+
+  return (
+    <div className="flex h-[100dvh] w-full bg-white text-gray-900 overflow-hidden">
+      <Sidebar
+        categoryFilter={categoryFilter}
+        setCategoryFilter={(c) => { setCategoryFilter(c); setMobileSidebarOpen(false); }}
+        notes={notes}
+        upcoming={upcomingReminders}
+        onSelectNote={handleSelectNote}
+        mobileOpen={mobileSidebarOpen && !mobileDetailOpen}
+      />
+
+      <div className={`${mobileDetailOpen ? "hidden" : "flex"} md:flex flex-col flex-1 min-w-0 border-r border-gray-200`}>
+        <div className="flex items-center gap-2 border-b border-gray-200 px-4 py-3">
+          <button onClick={() => setMobileSidebarOpen((v) => !v)} className="md:hidden p-2 -ml-1 rounded-lg hover:bg-gray-100 text-gray-500">
+            {mobileSidebarOpen ? <XIcon className="h-4 w-4" /> : <MenuIcon className="h-4 w-4" />}
+          </button>
+
+          <div className="relative flex-1">
+            <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-300" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="제목, 내용 검색"
+              className="w-full rounded-lg bg-gray-50 border border-gray-200 pl-8 pr-3 py-2 text-sm outline-none focus:border-gray-300 placeholder-gray-400"
+            />
+          </div>
+
+          <button onClick={handleNewNote} className="flex items-center gap-1 rounded-lg bg-gray-900 text-white px-3 py-2 text-sm font-medium hover:bg-gray-700 shrink-0">
+            <PlusIcon className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">새 메모</span>
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          <NoteList notes={filteredNotes} selectedId={selectedId} onSelectNote={handleSelectNote} />
+        </div>
+      </div>
+
+      <div className={`${mobileDetailOpen ? "flex" : "hidden"} md:flex flex-col w-full md:w-[420px] shrink-0`}>
+        <NoteDetail note={selectedNote} onChange={handleChangeNote} onDelete={handleDeleteNote} onClose={() => setMobileDetailOpen(false)} onTogglePin={handleTogglePin} />
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<MemoApp />);
+</script>
+</body>
+</html>
